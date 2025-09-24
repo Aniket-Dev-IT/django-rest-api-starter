@@ -1,0 +1,111 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: django_api
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data/
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Redis Cache & Session Store
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Django Web Application
+  web:
+    build: .
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - .:/app
+      - media_volume:/app/media
+    ports:
+      - "8000:8000"
+    environment:
+      - DEBUG=1
+      - DJANGO_SETTINGS_MODULE=config.settings.development
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # Celery Worker (Optional - uncomment if using background tasks)
+  # celery:
+  #   build: .
+  #   command: celery -A config worker -l info
+  #   volumes:
+  #     - .:/app
+  #   environment:
+  #     - DEBUG=1
+  #     - DJANGO_SETTINGS_MODULE=config.settings.development
+  #   env_file:
+  #     - .env
+  #   depends_on:
+  #     - db
+  #     - redis
+  #   restart: unless-stopped
+
+  # Celery Beat Scheduler (Optional - uncomment if using scheduled tasks)
+  # celery-beat:
+  #   build: .
+  #   command: celery -A config beat -l info
+  #   volumes:
+  #     - .:/app
+  #   environment:
+  #     - DEBUG=1
+  #     - DJANGO_SETTINGS_MODULE=config.settings.development
+  #   env_file:
+  #     - .env
+  #   depends_on:
+  #     - db
+  #     - redis
+  #   restart: unless-stopped
+
+  # Mailhog for Email Testing (Optional)
+  # mailhog:
+  #   image: mailhog/mailhog
+  #   ports:
+  #     - "8025:8025"  # Web UI
+  #     - "1025:1025"  # SMTP
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_volume:
+
+networks:
+  default:
+    name: django-api-network
